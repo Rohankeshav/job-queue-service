@@ -55,6 +55,7 @@ services:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
+      JOBQUEUE_LEASE_SECONDS: ${JOBQUEUE_LEASE_SECONDS:-30}
 
   redis:
     image: redis:7

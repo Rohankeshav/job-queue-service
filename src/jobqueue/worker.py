@@ -8,6 +8,7 @@ another worker claims the job. The finish step writes only if this worker still 
 lease, so a job whose lease was stolen cannot be completed twice by the original worker.
 """
 
+import logging
 import os
 import signal
 import socket
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from jobqueue.claim import claim_job, renew_lease, retry_at
 from jobqueue.db import make_engine, make_session_factory
 from jobqueue.handlers import run_handler
-from jobqueue.models import Job
+from jobqueue.models import Job, JobCompletion, JobHandlerStart
 from jobqueue.settings import Settings
 from jobqueue.states import JobStatus
 
@@ -52,7 +53,14 @@ class Worker:
 
     def run_forever(self) -> None:
         while not self._stop.is_set():
-            worked = self.run_once()
+            try:
+                worked = self.run_once()
+            except Exception:
+                # A database restart drops connections. Keep polling; pool_pre_ping replaces
+                # the dead ones on the next checkout.
+                logging.getLogger("jobqueue.worker").exception("worker loop error")
+                self._stop.wait(self.poll_seconds)
+                continue
             if not worked:
                 self._stop.wait(self.poll_seconds)
 
@@ -62,6 +70,10 @@ class Worker:
             job = claim_job(session, self.worker_id, self.lease_seconds)
         if job is None:
             return False
+
+        with self.session_factory() as session:
+            session.add(JobHandlerStart(job_id=job.id))
+            session.commit()
 
         stop_heartbeat = threading.Event()
         heartbeat = threading.Thread(
@@ -105,6 +117,7 @@ class Worker:
                 return
             if error is None:
                 job.succeed(result)
+                session.add(JobCompletion(job_id=job.id, worker_id=self.worker_id))
             else:
                 job.fail(error, retry_at=retry_at(job.attempts))
             job.lease_expires_at = None

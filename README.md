@@ -1,11 +1,12 @@
 # job-queue-service
 
 A reliable, multi-tenant background-job service in Python: clients submit jobs over an API,
-workers run them with retries, and the system guarantees no job is lost or run twice. Built to
-be proved, not claimed: tests, CI, a fault-injection test and a load test, with measured results.
+workers run them with retries, and a job is not lost if a worker or the database dies. A handler
+can start again after a crash; a job is completed once. Built to be proved, not claimed: tests,
+CI, a fault-injection test and a load test, with measured results.
 
-**Status: M5 of 8.** GitHub Actions runs lint and the test suite against Postgres and Redis,
-and uploads a coverage report. See the roadmap.
+**Status: M6 of 8.** A fault-injection run killed the worker and restarted Postgres. In that
+run no job was lost and no job was completed twice. See the roadmap.
 
 ## Roadmap
 
@@ -16,7 +17,7 @@ and uploads a coverage report. See the roadmap.
 | M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | done |
 | M4 | Per-tenant rate limiting, structured logging, health endpoints | done |
 | M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | done |
-| M6 | Fault injection: kill a worker, restart the DB, prove no job is lost or run twice | |
+| M6 | Fault injection: kill a worker, restart the DB, report lost and completed-twice counts | done |
 | M7 | Load test: sustained jobs/sec and p50/p95/p99 latency, with the machine spec | |
 | M8 | Portfolio README with measured results, walkthroughs, interview prep | |
 
@@ -107,6 +108,7 @@ Other useful commands:
 uv run alembic upgrade head --sql   # print the migration SQL without running it
 uv run alembic downgrade base       # drop everything the migrations created
 docker compose down -v              # stop the containers and delete their data
+uv run python scripts/fault_inject.py   # kill the worker, restart Postgres, print the counts
 ```
 
 Settings come from environment variables (see [`.env.example`](.env.example)). The defaults
@@ -120,6 +122,7 @@ git-ignored.
 - [docs/WALKTHROUGH_M3.md](docs/WALKTHROUGH_M3.md): workers, retries, leases, and idempotency.
 - [docs/WALKTHROUGH_M4.md](docs/WALKTHROUGH_M4.md): rate limits, JSON logs, and health checks.
 - [docs/WALKTHROUGH_M5.md](docs/WALKTHROUGH_M5.md): CI against Postgres and Redis, and coverage.
+- [docs/WALKTHROUGH_M6.md](docs/WALKTHROUGH_M6.md): fault injection, and the counts from the run.
 
 ## License
 
