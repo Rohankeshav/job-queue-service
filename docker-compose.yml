@@ -44,6 +44,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
       REDIS_URL: redis://redis:6379/0
       JOBQUEUE_HOST: "0.0.0.0"
+      JOBQUEUE_RATE_LIMIT: ${JOBQUEUE_RATE_LIMIT:-120}
     ports:
       - "8000:8000"
 
