@@ -1,0 +1,29 @@
+{
+  "lease_seconds": 30,
+  "jobs_per_scenario": 12,
+  "sleep_seconds": 4,
+  "kill_worker": {
+    "submitted": 12,
+    "succeeded": 12,
+    "dead": 0,
+    "unfinished": 0,
+    "completions": 12,
+    "handler_starts": 13,
+    "jobs_whose_handler_started_more_than_once": 1,
+    "lost": 0,
+    "completed_twice": 0,
+    "succeeded_without_completion": 0
+  },
+  "restart_db": {
+    "submitted": 12,
+    "succeeded": 12,
+    "dead": 0,
+    "unfinished": 0,
+    "completions": 12,
+    "handler_starts": 12,
+    "jobs_whose_handler_started_more_than_once": 0,
+    "lost": 0,
+    "completed_twice": 0,
+    "succeeded_without_completion": 0
+  }
+}

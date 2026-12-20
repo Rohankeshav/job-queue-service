@@ -78,6 +78,37 @@ class ApiKey(Base):
     )
 
 
+class JobHandlerStart(Base):
+    """One row each time a worker starts a handler. Used by the fault-injection test."""
+
+    __tablename__ = "job_handler_starts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("jobs.id"))
+    started_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (Index("ix_job_handler_starts_job_id", "job_id"),)
+
+
+class JobCompletion(Base):
+    """Written in the same transaction that marks a job succeeded. job_id is the primary key,
+    so a second completion of the same job cannot be stored."""
+
+    __tablename__ = "job_completions"
+
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("jobs.id"), primary_key=True
+    )
+    worker_id: Mapped[str] = mapped_column(String(100))
+    completed_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Job(Base):
     __tablename__ = "jobs"
 
