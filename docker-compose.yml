@@ -1,4 +1,5 @@
-# docker compose up -d   ->  Postgres on localhost:5432, Redis on localhost:6379
+# docker compose up -d --build
+#   API on http://localhost:8000, Postgres on localhost:5432, Redis on localhost:6379
 #
 # Settings come from your shell or a .env file next to this one (see .env.example).
 # The defaults below are throwaway local-development credentials.
@@ -21,6 +22,16 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
+    ports:
+      - "8000:8000"
 
   redis:
     image: redis:7
