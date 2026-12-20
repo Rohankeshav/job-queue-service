@@ -4,8 +4,8 @@ A reliable, multi-tenant background-job service in Python: clients submit jobs o
 workers run them with retries, and the system guarantees no job is lost or run twice. Built to
 be proved, not claimed: tests, CI, a fault-injection test and a load test, with measured results.
 
-**Status: M3 of 8.** Clients can submit, fetch and list jobs. Workers claim those jobs, retry
-failures, and stop at the dead-letter state. See the roadmap.
+**Status: M4 of 8.** The API rate-limits each tenant, writes JSON logs, and exposes health
+checks. Workers claim jobs, retry failures, and stop at the dead-letter state. See the roadmap.
 
 ## Roadmap
 
@@ -14,7 +14,7 @@ failures, and stop at the dead-letter state. See the roadmap.
 | M1 | Repo skeleton (uv, src layout, ruff, pytest), Docker Compose with Postgres and Redis, job model and state machine, migrations | done |
 | M2 | API to submit, fetch and list jobs; API-key auth (hashed keys); per-tenant isolation | done |
 | M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | done |
-| M4 | Per-tenant rate limiting, structured logging, health endpoints | |
+| M4 | Per-tenant rate limiting, structured logging, health endpoints | done |
 | M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | |
 | M6 | Fault injection: kill a worker, restart the DB, prove no job is lost or run twice | |
 | M7 | Load test: sustained jobs/sec and p50/p95/p99 latency, with the machine spec | |
@@ -71,9 +71,12 @@ curl -sS http://localhost:8000/jobs -H "Authorization: Bearer KEY"
 | POST | `/jobs` | Submit a job. Body: `kind`, optional `payload`, optional `max_attempts` (1 to 20). Optional header `Idempotency-Key`: a repeat returns the original job. |
 | GET | `/jobs/{id}` | Fetch one of the caller's jobs. Another tenant's job returns 404. |
 | GET | `/jobs` | List the caller's jobs, newest first. Optional `status`, `limit` (1 to 100), `offset`. |
+| GET | `/health` | Liveness. No API key. |
+| GET | `/ready` | Readiness. Checks Postgres and Redis. No API key. |
 
 Every job endpoint requires `Authorization: Bearer <api key>`. A missing, unknown or revoked
-key returns 401.
+key returns 401. Each tenant may make 120 job requests per 60 seconds by default; the next
+request returns 429. The limits are `JOBQUEUE_RATE_LIMIT` and `JOBQUEUE_RATE_WINDOW_SECONDS`.
 
 To run the API on the host instead of in Docker:
 
@@ -113,6 +116,7 @@ git-ignored.
 - [docs/WALKTHROUGH_M1.md](docs/WALKTHROUGH_M1.md): skeleton, job model, state machine, migrations.
 - [docs/WALKTHROUGH_M2.md](docs/WALKTHROUGH_M2.md): the API, hashed API keys, and tenant isolation.
 - [docs/WALKTHROUGH_M3.md](docs/WALKTHROUGH_M3.md): workers, retries, leases, and idempotency.
+- [docs/WALKTHROUGH_M4.md](docs/WALKTHROUGH_M4.md): rate limits, JSON logs, and health checks.
 
 ## License
 
