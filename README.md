@@ -4,8 +4,8 @@ A reliable, multi-tenant background-job service in Python: clients submit jobs o
 workers run them with retries, and the system guarantees no job is lost or run twice. Built to
 be proved, not claimed: tests, CI, a fault-injection test and a load test, with measured results.
 
-**Status: M4 of 8.** The API rate-limits each tenant, writes JSON logs, and exposes health
-checks. Workers claim jobs, retry failures, and stop at the dead-letter state. See the roadmap.
+**Status: M5 of 8.** GitHub Actions runs lint and the test suite against Postgres and Redis,
+and uploads a coverage report. See the roadmap.
 
 ## Roadmap
 
@@ -15,7 +15,7 @@ checks. Workers claim jobs, retry failures, and stop at the dead-letter state. S
 | M2 | API to submit, fetch and list jobs; API-key auth (hashed keys); per-tenant isolation | done |
 | M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | done |
 | M4 | Per-tenant rate limiting, structured logging, health endpoints | done |
-| M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | |
+| M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | done |
 | M6 | Fault injection: kill a worker, restart the DB, prove no job is lost or run twice | |
 | M7 | Load test: sustained jobs/sec and p50/p95/p99 latency, with the machine spec | |
 | M8 | Portfolio README with measured results, walkthroughs, interview prep | |
@@ -92,7 +92,9 @@ Tests and lint:
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
-TEST_DATABASE_URL=postgresql+psycopg://jobqueue:jobqueue@localhost:5432/jobqueue_test uv run pytest
+TEST_DATABASE_URL=postgresql+psycopg://jobqueue:jobqueue@localhost:5432/jobqueue_test \
+  TEST_REDIS_URL=redis://localhost:6379/15 \
+  uv run pytest --cov=jobqueue --cov-report=term-missing
 ```
 
 Without `TEST_DATABASE_URL`, the database tests are skipped (pytest prints why) and only the
@@ -117,6 +119,7 @@ git-ignored.
 - [docs/WALKTHROUGH_M2.md](docs/WALKTHROUGH_M2.md): the API, hashed API keys, and tenant isolation.
 - [docs/WALKTHROUGH_M3.md](docs/WALKTHROUGH_M3.md): workers, retries, leases, and idempotency.
 - [docs/WALKTHROUGH_M4.md](docs/WALKTHROUGH_M4.md): rate limits, JSON logs, and health checks.
+- [docs/WALKTHROUGH_M5.md](docs/WALKTHROUGH_M5.md): CI against Postgres and Redis, and coverage.
 
 ## License
 
