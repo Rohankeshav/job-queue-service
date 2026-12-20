@@ -26,5 +26,5 @@ ENV JOBQUEUE_HOST=0.0.0.0 \
     JOBQUEUE_PORT=8000
 EXPOSE 8000
 
-# Bring the database schema up to date, then start the server.
-CMD ["sh", "-c", "alembic upgrade head && jobqueue-api"]
+# Compose runs migrations in a separate one-shot service, then starts the API or a worker.
+CMD ["jobqueue-api"]

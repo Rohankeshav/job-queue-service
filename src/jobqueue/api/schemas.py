@@ -38,6 +38,7 @@ class JobOut(BaseModel):
     updated_at: dt.datetime
     started_at: dt.datetime | None
     finished_at: dt.datetime | None
+    idempotency_key: str | None
 
     @classmethod
     def from_job(cls, job: Job) -> "JobOut":

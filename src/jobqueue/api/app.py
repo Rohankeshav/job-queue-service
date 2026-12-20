@@ -9,6 +9,9 @@ Endpoints:
 
 Every endpoint requires `Authorization: Bearer <api key>`. Create a tenant and its first
 key with `uv run jobqueue-create-tenant --name <name>`.
+
+`POST /jobs` accepts an optional `Idempotency-Key` header. A repeat of the same key returns
+the original job with status 200 instead of creating another.
 """
 
 import os

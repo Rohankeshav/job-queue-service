@@ -23,7 +23,12 @@ def test_upgrade_creates_constraints_and_indexes(migrated_engine):
         "ck_jobs_attempts_in_range",
     }
     indexes = {i["name"]: i for i in inspector.get_indexes("jobs")}
-    assert set(indexes) == {"ix_jobs_tenant_id_created_at", "ix_jobs_claimable_run_at"}
+    assert set(indexes) == {
+        "ix_jobs_tenant_id_created_at",
+        "ix_jobs_claimable_run_at",
+        "uq_jobs_tenant_idempotency_key",
+        "ix_jobs_expired_lease",
+    }
     claimable_where = indexes["ix_jobs_claimable_run_at"]["dialect_options"]["postgresql_where"]
     assert "failed" in claimable_where and "queued" in claimable_where
 

@@ -23,15 +23,35 @@ services:
       timeout: 3s
       retries: 10
 
-  api:
+  migrate:
     build: .
+    command: ["alembic", "upgrade", "head"]
     depends_on:
       db:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
+
+  api:
+    build: .
+    command: ["jobqueue-api"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
+      JOBQUEUE_HOST: "0.0.0.0"
     ports:
       - "8000:8000"
+
+  worker:
+    build: .
+    command: ["jobqueue-worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
 
   redis:
     image: redis:7

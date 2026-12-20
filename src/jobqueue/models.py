@@ -107,6 +107,12 @@ class Job(Base):
     )
     started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # Optional client key. A second submit with the same key returns the first job.
+    idempotency_key: Mapped[str | None] = mapped_column(String(255))
+    # While the job is running, the worker must renew this before it passes. If the worker
+    # dies, the lease expires and another worker may claim the job again.
+    lease_expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    worker_id: Mapped[str | None] = mapped_column(String(100))
 
     __table_args__ = (
         CheckConstraint(f"status IN ({_sql_list(JobStatus)})", name="ck_jobs_status"),
@@ -122,6 +128,20 @@ class Job(Base):
             "ix_jobs_claimable_run_at",
             "run_at",
             postgresql_where=text(f"status IN ({_sql_list(CLAIMABLE_STATUSES)})"),
+        ),
+        # One job per tenant per idempotency key. Null keys are excluded, so jobs submitted
+        # without a key are not forced to be unique.
+        Index(
+            "uq_jobs_tenant_idempotency_key",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_jobs_expired_lease",
+            "lease_expires_at",
+            postgresql_where=text("status = 'running'"),
         ),
     )
 

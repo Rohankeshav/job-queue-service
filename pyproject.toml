@@ -17,6 +17,7 @@ dependencies = [
 [project.scripts]
 jobqueue-api = "jobqueue.api.app:main"
 jobqueue-create-tenant = "jobqueue.api.create_tenant:main"
+jobqueue-worker = "jobqueue.worker:main"
 
 [dependency-groups]
 dev = [

@@ -4,9 +4,8 @@ A reliable, multi-tenant background-job service in Python: clients submit jobs o
 workers run them with retries, and the system guarantees no job is lost or run twice. Built to
 be proved, not claimed: tests, CI, a fault-injection test and a load test, with measured results.
 
-**Status: M2 of 8.** Clients can submit, fetch and list jobs. Each tenant authenticates with an
-API key, and one tenant cannot read another tenant's jobs. There is no worker yet; submitted
-jobs stay `queued`. See the roadmap.
+**Status: M3 of 8.** Clients can submit, fetch and list jobs. Workers claim those jobs, retry
+failures, and stop at the dead-letter state. See the roadmap.
 
 ## Roadmap
 
@@ -14,7 +13,7 @@ jobs stay `queued`. See the roadmap.
 |---|---|---|
 | M1 | Repo skeleton (uv, src layout, ruff, pytest), Docker Compose with Postgres and Redis, job model and state machine, migrations | done |
 | M2 | API to submit, fetch and list jobs; API-key auth (hashed keys); per-tenant isolation | done |
-| M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | |
+| M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | done |
 | M4 | Per-tenant rate limiting, structured logging, health endpoints | |
 | M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | |
 | M6 | Fault injection: kill a worker, restart the DB, prove no job is lost or run twice | |
@@ -45,11 +44,11 @@ Requirements: [uv](https://docs.astral.sh/uv/) and Docker (with Compose v2).
 
 ```bash
 git clone https://github.com/Rohankeshav/job-queue-service && cd job-queue-service
-docker compose up -d --build   # API http://localhost:8000, Postgres :5432, Redis :6379
+docker compose up -d --build   # API http://localhost:8000, a worker, Postgres :5432, Redis :6379
 ```
 
-The API container applies migrations on startup. Interactive docs are at
-http://localhost:8000/docs.
+Compose runs migrations once, then starts the API and a worker. Interactive docs are at
+http://localhost:8000/docs. Built-in job kinds are `echo`, `sleep` and `fail`.
 
 Create a tenant. The API key is printed once and is not stored:
 
@@ -69,7 +68,7 @@ curl -sS http://localhost:8000/jobs -H "Authorization: Bearer KEY"
 
 | Method | Path | What it does |
 |---|---|---|
-| POST | `/jobs` | Submit a job. Body: `kind`, optional `payload`, optional `max_attempts` (1 to 20). |
+| POST | `/jobs` | Submit a job. Body: `kind`, optional `payload`, optional `max_attempts` (1 to 20). Optional header `Idempotency-Key`: a repeat returns the original job. |
 | GET | `/jobs/{id}` | Fetch one of the caller's jobs. Another tenant's job returns 404. |
 | GET | `/jobs` | List the caller's jobs, newest first. Optional `status`, `limit` (1 to 100), `offset`. |
 
@@ -113,6 +112,7 @@ git-ignored.
 
 - [docs/WALKTHROUGH_M1.md](docs/WALKTHROUGH_M1.md): skeleton, job model, state machine, migrations.
 - [docs/WALKTHROUGH_M2.md](docs/WALKTHROUGH_M2.md): the API, hashed API keys, and tenant isolation.
+- [docs/WALKTHROUGH_M3.md](docs/WALKTHROUGH_M3.md): workers, retries, leases, and idempotency.
 
 ## License
 

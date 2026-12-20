@@ -3,8 +3,9 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from jobqueue.api.deps import SessionDep, TenantDep
 from jobqueue.api.schemas import MAX_PAGE_SIZE, JobCreate, JobList, JobOut
@@ -14,16 +15,50 @@ from jobqueue.states import JobStatus
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
+def _job_for_key(session, tenant_id, idempotency_key: str) -> Job | None:
+    return session.scalar(
+        select(Job).where(Job.tenant_id == tenant_id, Job.idempotency_key == idempotency_key)
+    )
+
+
 @router.post("", response_model=JobOut, status_code=status.HTTP_201_CREATED)
-def submit_job(body: JobCreate, session: SessionDep, tenant: TenantDep) -> JobOut:
+def submit_job(
+    body: JobCreate,
+    session: SessionDep,
+    tenant: TenantDep,
+    response: Response,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> JobOut:
+    if idempotency_key is not None:
+        idempotency_key = idempotency_key.strip()
+        if not idempotency_key or len(idempotency_key) > 255:
+            raise HTTPException(
+                status_code=422,
+                detail="Idempotency-Key must be 1 to 255 characters",
+            )
+        existing = _job_for_key(session, tenant.id, idempotency_key)
+        if existing is not None:
+            response.status_code = status.HTTP_200_OK
+            return JobOut.from_job(existing)
+
     job = Job(
         tenant_id=tenant.id,
         kind=body.kind,
         payload=body.payload,
         max_attempts=body.max_attempts,
+        idempotency_key=idempotency_key,
     )
     session.add(job)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # Two requests with the same key raced. The unique index kept one row; return it.
+        session.rollback()
+        existing = _job_for_key(session, tenant.id, idempotency_key) if idempotency_key else None
+        if existing is None:
+            raise
+        response.status_code = status.HTTP_200_OK
+        return JobOut.from_job(existing)
     session.refresh(job)
     return JobOut.from_job(job)
 
