@@ -1,131 +1,142 @@
 # job-queue-service
 
-A reliable, multi-tenant background-job service in Python: clients submit jobs over an API,
-workers run them with retries, and a job is not lost if a worker or the database dies. A handler
-can start again after a crash; a job is completed once. Built to be proved, not claimed: tests,
-CI, a fault-injection test and a load test, with measured results.
+A multi-tenant background-job service. Clients submit jobs over an API. Workers claim them
+with Postgres row locks, retry failures, and complete each job once. A fault-injection run and
+a load test report what this machine actually measured.
 
-**Status: M7 of 8.** A load test on this machine measured sustained completions and latency
-percentiles. See the roadmap and the M7 walkthrough.
+## Results
 
-## Roadmap
+Measured on a cloud VM with 4 vCPU (Intel Xeon), 15 GiB RAM, Python 3.12.3, Docker 29.1.3,
+and Compose 2.40.3. The load generator ran on the same VM as the API, the worker, Postgres,
+and Redis.
 
-| Milestone | Scope | Status |
-|---|---|---|
-| M1 | Repo skeleton (uv, src layout, ruff, pytest), Docker Compose with Postgres and Redis, job model and state machine, migrations | done |
-| M2 | API to submit, fetch and list jobs; API-key auth (hashed keys); per-tenant isolation | done |
-| M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | done |
-| M4 | Per-tenant rate limiting, structured logging, health endpoints | done |
-| M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | done |
-| M6 | Fault injection: kill a worker, restart the DB, report lost and completed-twice counts | done |
-| M7 | Load test: sustained jobs/sec and p50/p95/p99 latency, with the machine spec | done |
-| M8 | Portfolio README with measured results, walkthroughs, interview prep | |
+| Check | Result |
+|---|---|
+| Tests | 93 passed. Coverage of `jobqueue`: 88% (520 statements, 56 missed, branch coverage on). |
+| Kill the worker mid-run | 12 submitted, 12 succeeded, 0 lost, 0 completed twice. Handler starts: 13. Jobs whose handler started more than once: 1. |
+| Restart Postgres mid-run | 12 submitted, 12 succeeded, 0 lost, 0 completed twice. Handler starts: 12. |
+| Load test, 8 Locust users, 60 s | 12558 `POST /jobs`, 0 failures. Submit p50 / p95 / p99: 37 / 49 / 63 ms. |
+| Same load test, completions | 151.00325301849827 jobs/s after a 10 s warmup. All 12558 jobs succeeded. |
+| Same load test, end to end | p50 / p95 / p99: 9068.458999999999 / 16711.73445 / 16751.25747 ms. |
 
-## Job lifecycle
+The fault run used one worker, a 30 second lease, and 12 jobs that each slept 4 seconds. After
+the worker was killed, one job's handler started twice and the job was still completed once.
+The load test set `JOBQUEUE_RATE_LIMIT=0` so the default cap of 120 requests per 60 seconds
+was not the limit being measured. The single worker finished jobs more slowly than the eight
+clients submitted them, so end-to-end latency is mostly time spent queued. Raw output is in
+[`docs/results/`](docs/results/).
 
-```mermaid
-stateDiagram-v2
-    [*] --> queued: submitted
-    queued --> running: worker claims it
-    running --> succeeded: handler returned
-    running --> failed: error, attempts left
-    failed --> running: claimed again after run_at
-    running --> dead: error, no attempts left
-    succeeded --> [*]
-    dead --> [*]
-```
+## Quick start
 
-The allowed moves live in one table in [`src/jobqueue/states.py`](src/jobqueue/states.py). The
-`Job` model refuses any other move, and CHECK constraints in Postgres reject unknown statuses
-and impossible attempt counts even from raw SQL.
-
-## Run it locally
-
-Requirements: [uv](https://docs.astral.sh/uv/) and Docker (with Compose v2).
+Requirements: [uv](https://docs.astral.sh/uv/) and Docker with Compose v2.
 
 ```bash
 git clone https://github.com/Rohankeshav/job-queue-service && cd job-queue-service
 docker compose up -d --build   # API http://localhost:8000, a worker, Postgres :5432, Redis :6379
-```
-
-Compose runs migrations once, then starts the API and a worker. Interactive docs are at
-http://localhost:8000/docs. Built-in job kinds are `echo`, `sleep` and `fail`.
-
-Create a tenant. The API key is printed once and is not stored:
-
-```bash
 docker compose exec api jobqueue-create-tenant --name acme
 ```
 
-Then submit and fetch a job, replacing `KEY` with the printed key:
+The API key is printed once and is not stored. Submit a job, replacing `KEY`:
 
 ```bash
 curl -sS -X POST http://localhost:8000/jobs \
   -H "Authorization: Bearer KEY" -H "Content-Type: application/json" \
-  -d '{"kind":"send_email","payload":{"to":"a@example.com"}}'
-
-curl -sS http://localhost:8000/jobs -H "Authorization: Bearer KEY"
+  -d '{"kind":"echo","payload":{"hello":"world"}}'
 ```
+
+Interactive docs are at http://localhost:8000/docs. Built-in kinds are `echo`, `sleep`, and
+`fail`.
 
 | Method | Path | What it does |
 |---|---|---|
-| POST | `/jobs` | Submit a job. Body: `kind`, optional `payload`, optional `max_attempts` (1 to 20). Optional header `Idempotency-Key`: a repeat returns the original job. |
+| POST | `/jobs` | Submit a job. Optional `Idempotency-Key`: a repeat returns the original job. |
 | GET | `/jobs/{id}` | Fetch one of the caller's jobs. Another tenant's job returns 404. |
-| GET | `/jobs` | List the caller's jobs, newest first. Optional `status`, `limit` (1 to 100), `offset`. |
+| GET | `/jobs` | List the caller's jobs, newest first. |
 | GET | `/health` | Liveness. No API key. |
-| GET | `/ready` | Readiness. Checks Postgres and Redis. No API key. |
+| GET | `/ready` | Readiness. Checks Postgres and Redis. |
 
-Every job endpoint requires `Authorization: Bearer <api key>`. A missing, unknown or revoked
-key returns 401. Each tenant may make 120 job requests per 60 seconds by default; the next
-request returns 429. The limits are `JOBQUEUE_RATE_LIMIT` and `JOBQUEUE_RATE_WINDOW_SECONDS`.
+Every job endpoint requires `Authorization: Bearer <api key>`. A missing, unknown, or revoked
+key returns 401. Each tenant may make 120 job requests per 60 seconds by default. The next
+request returns 429.
 
-To run the API on the host instead of in Docker:
+## How it works
+
+```mermaid
+flowchart LR
+    C[Client] -->|API key| A[FastAPI]
+    A -->|insert queued job| P[(Postgres)]
+    A -->|count request| R[(Redis)]
+    W[Worker] -->|FOR UPDATE SKIP LOCKED| P
+    W -->|handler| W
+    W -->|succeed or retry| P
+```
+
+1. **The job row is the queue.** A worker claims one due job with `FOR UPDATE SKIP LOCKED`, so
+   two workers do not take the same row.
+2. **A lease covers a dead worker.** The worker renews `lease_expires_at` while the handler
+   runs. If renewal stops, another worker can claim the job after the lease expires.
+3. **Retries back off.** A failed attempt waits `uniform(0, min(60, 2^(attempts-1)))` seconds.
+   After `max_attempts` the job moves to `dead`.
+4. **Completion is one transaction.** The success update and the `job_completions` row commit
+   together. `job_id` is the primary key, so a second completion cannot be stored. The handler
+   itself can start again after a crash. That is at-least-once execution.
+5. **Tenants are isolated by the API key.** The database stores only the SHA-256 hash of the
+   key. Every job query filters on the tenant from that key.
+
+## Stack
+
+Python 3.12 · uv · FastAPI · Pydantic v2 · SQLAlchemy 2 · Alembic · Postgres 16 · Redis 7 ·
+Docker Compose · GitHub Actions · pytest · ruff · Locust
+
+## Milestones
+
+| | Scope | Walkthrough |
+|---|---|---|
+| M1 | Skeleton, job model, state machine, migrations | [M1](docs/WALKTHROUGH_M1.md) |
+| M2 | Job API, hashed API keys, tenant isolation | [M2](docs/WALKTHROUGH_M2.md) |
+| M3 | Workers, retries, leases, idempotency keys | [M3](docs/WALKTHROUGH_M3.md) |
+| M4 | Per-tenant rate limits, JSON logs, health checks | [M4](docs/WALKTHROUGH_M4.md) |
+| M5 | Tests against Postgres and Redis in CI, coverage report | [M5](docs/WALKTHROUGH_M5.md) |
+| M6 | Fault injection: kill a worker, restart the database | [M6](docs/WALKTHROUGH_M6.md) |
+| M7 | Load test: completions per second and latency percentiles | [M7](docs/WALKTHROUGH_M7.md) |
+| M8 | This README, the walkthroughs, and interview prep | [M8](docs/WALKTHROUGH_M8.md) |
+
+Each walkthrough covers the files from that milestone, the design choices and the alternatives,
+and likely interview questions. Resume bullets that use only the measured numbers are in
+[`docs/INTERVIEW_PREP.md`](docs/INTERVIEW_PREP.md).
+
+## Development
 
 ```bash
 uv sync
 docker compose up -d db redis
 uv run alembic upgrade head
-uv run jobqueue-create-tenant --name acme
-uv run jobqueue-api
-```
-
-Tests and lint:
-
-```bash
-uv run ruff check . && uv run ruff format --check .
 TEST_DATABASE_URL=postgresql+psycopg://jobqueue:jobqueue@localhost:5432/jobqueue_test \
   TEST_REDIS_URL=redis://localhost:6379/15 \
   uv run pytest --cov=jobqueue --cov-report=term-missing
+uv run ruff check . && uv run ruff format --check .
 ```
 
-Without `TEST_DATABASE_URL`, the database tests are skipped (pytest prints why) and only the
-pure-Python tests run. The tests wipe the database they are given, which is why they use the
-separate `jobqueue_test` database.
-
-Other useful commands:
+Without `TEST_DATABASE_URL`, the database tests skip. The tests wipe the database they are
+given, which is why they use `jobqueue_test`.
 
 ```bash
-uv run alembic upgrade head --sql   # print the migration SQL without running it
-uv run alembic downgrade base       # drop everything the migrations created
-docker compose down -v              # stop the containers and delete their data
-uv run python scripts/fault_inject.py   # kill the worker, restart Postgres, print the counts
-JOBQUEUE_RATE_LIMIT=0 docker compose up -d api   # the load test turns the per-tenant cap off
-uv run python scripts/load_test.py               # 8 Locust users for 60 seconds, then print the counts
+uv run python scripts/fault_inject.py
+JOBQUEUE_RATE_LIMIT=0 docker compose up -d api
+uv run python scripts/load_test.py
+docker compose up -d api   # restore the default rate limit
 ```
 
-Settings come from environment variables (see [`.env.example`](.env.example)). The defaults
-match the Compose file, so nothing needs configuring locally. Never commit a real `.env`; it is
-git-ignored.
+Settings come from environment variables. See [`.env.example`](.env.example). Never commit a
+real `.env`.
 
-## Docs
+## Limits
 
-- [docs/WALKTHROUGH_M1.md](docs/WALKTHROUGH_M1.md): skeleton, job model, state machine, migrations.
-- [docs/WALKTHROUGH_M2.md](docs/WALKTHROUGH_M2.md): the API, hashed API keys, and tenant isolation.
-- [docs/WALKTHROUGH_M3.md](docs/WALKTHROUGH_M3.md): workers, retries, leases, and idempotency.
-- [docs/WALKTHROUGH_M4.md](docs/WALKTHROUGH_M4.md): rate limits, JSON logs, and health checks.
-- [docs/WALKTHROUGH_M5.md](docs/WALKTHROUGH_M5.md): CI against Postgres and Redis, and coverage.
-- [docs/WALKTHROUGH_M6.md](docs/WALKTHROUGH_M6.md): fault injection, and the counts from the run.
-- [docs/WALKTHROUGH_M7.md](docs/WALKTHROUGH_M7.md): the load test, the machine, and the measured rates.
+- One Compose worker was used for the fault run and the load test. The load-test rate is not a
+  measurement of several workers.
+- Handler execution is at-least-once. The kill run recorded 13 handler starts for 12 jobs.
+- The load test and the service shared one 4 vCPU VM.
+- Coverage is reported. CI does not fail the build for a coverage percentage.
 
 ## License
 
