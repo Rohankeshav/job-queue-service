@@ -15,7 +15,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
+from jobqueue.api.create_tenant import create_tenant
 from jobqueue.db import make_engine, make_session_factory
+from jobqueue.models import Tenant
 
 ROOT = Path(__file__).parent.parent
 
@@ -51,3 +53,12 @@ def migrated_engine(database_url, alembic_config) -> Iterator[Engine]:
 @pytest.fixture
 def session_factory(migrated_engine) -> sessionmaker[Session]:
     return make_session_factory(migrated_engine)
+
+
+@pytest.fixture
+def tenant(session_factory) -> Tenant:
+    """One tenant, committed, for tests that insert jobs."""
+    with session_factory() as session:
+        created, _key = create_tenant(session, "test-tenant")
+        session.expunge(created)
+        return created

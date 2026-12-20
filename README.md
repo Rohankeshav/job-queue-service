@@ -4,15 +4,16 @@ A reliable, multi-tenant background-job service in Python: clients submit jobs o
 workers run them with retries, and the system guarantees no job is lost or run twice. Built to
 be proved, not claimed: tests, CI, a fault-injection test and a load test, with measured results.
 
-**Status: M1 of 8.** The skeleton, the job model and its state machine, and the database
-migrations exist. There is no API or worker yet; see the roadmap.
+**Status: M2 of 8.** Clients can submit, fetch and list jobs. Each tenant authenticates with an
+API key, and one tenant cannot read another tenant's jobs. There is no worker yet; submitted
+jobs stay `queued`. See the roadmap.
 
 ## Roadmap
 
 | Milestone | Scope | Status |
 |---|---|---|
 | M1 | Repo skeleton (uv, src layout, ruff, pytest), Docker Compose with Postgres and Redis, job model and state machine, migrations | done |
-| M2 | API to submit, fetch and list jobs; API-key auth (hashed keys); per-tenant isolation | |
+| M2 | API to submit, fetch and list jobs; API-key auth (hashed keys); per-tenant isolation | done |
 | M3 | Workers that claim jobs safely under concurrency (`FOR UPDATE SKIP LOCKED`), retries with exponential backoff and jitter, dead-letter state, idempotency keys | |
 | M4 | Per-tenant rate limiting, structured logging, health endpoints | |
 | M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | |
@@ -44,9 +45,45 @@ Requirements: [uv](https://docs.astral.sh/uv/) and Docker (with Compose v2).
 
 ```bash
 git clone https://github.com/Rohankeshav/job-queue-service && cd job-queue-service
-uv sync                      # create .venv and install the exact locked versions
-docker compose up -d         # Postgres on :5432 (plus a jobqueue_test database), Redis on :6379
-uv run alembic upgrade head  # create the jobs table in the development database
+docker compose up -d --build   # API http://localhost:8000, Postgres :5432, Redis :6379
+```
+
+The API container applies migrations on startup. Interactive docs are at
+http://localhost:8000/docs.
+
+Create a tenant. The API key is printed once and is not stored:
+
+```bash
+docker compose exec api jobqueue-create-tenant --name acme
+```
+
+Then submit and fetch a job, replacing `KEY` with the printed key:
+
+```bash
+curl -sS -X POST http://localhost:8000/jobs \
+  -H "Authorization: Bearer KEY" -H "Content-Type: application/json" \
+  -d '{"kind":"send_email","payload":{"to":"a@example.com"}}'
+
+curl -sS http://localhost:8000/jobs -H "Authorization: Bearer KEY"
+```
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/jobs` | Submit a job. Body: `kind`, optional `payload`, optional `max_attempts` (1 to 20). |
+| GET | `/jobs/{id}` | Fetch one of the caller's jobs. Another tenant's job returns 404. |
+| GET | `/jobs` | List the caller's jobs, newest first. Optional `status`, `limit` (1 to 100), `offset`. |
+
+Every job endpoint requires `Authorization: Bearer <api key>`. A missing, unknown or revoked
+key returns 401.
+
+To run the API on the host instead of in Docker:
+
+```bash
+uv sync
+docker compose up -d db redis
+uv run alembic upgrade head
+uv run jobqueue-create-tenant --name acme
+uv run jobqueue-api
 ```
 
 Tests and lint:
@@ -57,8 +94,8 @@ TEST_DATABASE_URL=postgresql+psycopg://jobqueue:jobqueue@localhost:5432/jobqueue
 ```
 
 Without `TEST_DATABASE_URL`, the database tests are skipped (pytest prints why) and only the
-pure-Python state-machine tests run. The tests wipe the database they are given, which is why
-they use the separate `jobqueue_test` database.
+pure-Python tests run. The tests wipe the database they are given, which is why they use the
+separate `jobqueue_test` database.
 
 Other useful commands:
 
@@ -74,8 +111,8 @@ git-ignored.
 
 ## Docs
 
-- [docs/WALKTHROUGH_M1.md](docs/WALKTHROUGH_M1.md): every file in M1, the design choices and
-  their alternatives, and likely interview questions.
+- [docs/WALKTHROUGH_M1.md](docs/WALKTHROUGH_M1.md): skeleton, job model, state machine, migrations.
+- [docs/WALKTHROUGH_M2.md](docs/WALKTHROUGH_M2.md): the API, hashed API keys, and tenant isolation.
 
 ## License
 
