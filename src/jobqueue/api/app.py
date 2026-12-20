@@ -14,21 +14,30 @@ key with `uv run jobqueue-create-tenant --name <name>`.
 the original job with status 200 instead of creating another.
 """
 
+import logging
 import os
+import time
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from redis import Redis
 from sqlalchemy.orm import Session, sessionmaker
 
+from jobqueue.api.health import router as health_router
 from jobqueue.api.jobs import router as jobs_router
 from jobqueue.db import make_engine, make_session_factory
+from jobqueue.log import configure_logging
 from jobqueue.settings import Settings
+
+logger = logging.getLogger("jobqueue.api")
 
 
 def create_app(
     settings: Settings | None = None,
     session_factory: sessionmaker[Session] | None = None,
+    redis: Redis | None = None,
 ) -> FastAPI:
-    """Build the app. Tests pass a session factory bound to the test database."""
+    """Build the app. Tests pass a session factory and a Redis client."""
+    configure_logging()
     settings = settings or Settings.from_env()
     app = FastAPI(
         title="jobqueue",
@@ -39,7 +48,27 @@ def create_app(
     app.state.session_factory = session_factory or make_session_factory(
         make_engine(settings.database_url)
     )
+    app.state.redis = redis or Redis.from_url(settings.redis_url, decode_responses=True)
+    app.include_router(health_router)
     app.include_router(jobs_router)
+
+    @app.middleware("http")
+    async def log_request(request: Request, call_next):
+        started = time.perf_counter()
+        response = await call_next(request)
+        logger.info(
+            "request",
+            extra={
+                "fields": {
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+            },
+        )
+        return response
+
     return app
 
 

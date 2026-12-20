@@ -5,10 +5,12 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 
 from jobqueue.auth import tenant_for_key
 from jobqueue.models import Tenant
+from jobqueue.ratelimit import RateLimitExceeded, check_rate_limit
 
 # auto_error=False: a missing header is handled below, with the same 401 as a bad key,
 # so the response does not say which part of the credentials was wrong.
@@ -24,6 +26,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 
 def get_current_tenant(
+    request: Request,
     session: SessionDep,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Tenant:
@@ -36,6 +39,25 @@ def get_current_tenant(
             detail="invalid or missing API key",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    settings = request.app.state.settings
+    try:
+        check_rate_limit(
+            request.app.state.redis,
+            tenant.id,
+            limit=settings.rate_limit,
+            window_seconds=settings.rate_window_seconds,
+        )
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="rate limit exceeded",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except RedisError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="rate limiter unavailable",
+        ) from exc
     return tenant
 
 

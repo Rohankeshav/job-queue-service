@@ -38,8 +38,11 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-jobqueue}:${POSTGRES_PASSWORD:-jobqueue}@db:5432/${POSTGRES_DB:-jobqueue}
+      REDIS_URL: redis://redis:6379/0
       JOBQUEUE_HOST: "0.0.0.0"
     ports:
       - "8000:8000"
