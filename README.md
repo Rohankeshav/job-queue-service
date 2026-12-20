@@ -5,8 +5,8 @@ workers run them with retries, and a job is not lost if a worker or the database
 can start again after a crash; a job is completed once. Built to be proved, not claimed: tests,
 CI, a fault-injection test and a load test, with measured results.
 
-**Status: M6 of 8.** A fault-injection run killed the worker and restarted Postgres. In that
-run no job was lost and no job was completed twice. See the roadmap.
+**Status: M7 of 8.** A load test on this machine measured sustained completions and latency
+percentiles. See the roadmap and the M7 walkthrough.
 
 ## Roadmap
 
@@ -18,7 +18,7 @@ run no job was lost and no job was completed twice. See the roadmap.
 | M4 | Per-tenant rate limiting, structured logging, health endpoints | done |
 | M5 | Unit and integration tests against real Postgres/Redis in CI; GitHub Actions with coverage | done |
 | M6 | Fault injection: kill a worker, restart the DB, report lost and completed-twice counts | done |
-| M7 | Load test: sustained jobs/sec and p50/p95/p99 latency, with the machine spec | |
+| M7 | Load test: sustained jobs/sec and p50/p95/p99 latency, with the machine spec | done |
 | M8 | Portfolio README with measured results, walkthroughs, interview prep | |
 
 ## Job lifecycle
@@ -109,6 +109,8 @@ uv run alembic upgrade head --sql   # print the migration SQL without running it
 uv run alembic downgrade base       # drop everything the migrations created
 docker compose down -v              # stop the containers and delete their data
 uv run python scripts/fault_inject.py   # kill the worker, restart Postgres, print the counts
+JOBQUEUE_RATE_LIMIT=0 docker compose up -d api   # the load test turns the per-tenant cap off
+uv run python scripts/load_test.py               # 8 Locust users for 60 seconds, then print the counts
 ```
 
 Settings come from environment variables (see [`.env.example`](.env.example)). The defaults
@@ -123,6 +125,7 @@ git-ignored.
 - [docs/WALKTHROUGH_M4.md](docs/WALKTHROUGH_M4.md): rate limits, JSON logs, and health checks.
 - [docs/WALKTHROUGH_M5.md](docs/WALKTHROUGH_M5.md): CI against Postgres and Redis, and coverage.
 - [docs/WALKTHROUGH_M6.md](docs/WALKTHROUGH_M6.md): fault injection, and the counts from the run.
+- [docs/WALKTHROUGH_M7.md](docs/WALKTHROUGH_M7.md): the load test, the machine, and the measured rates.
 
 ## License
 
